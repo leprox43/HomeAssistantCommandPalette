@@ -49,6 +49,7 @@ See [docs/releasing.md](docs/releasing.md) for the packaging flow, or
    - **Ignore TLS certificate errors** — only for self-signed certs on a LAN
    - **Custom HTTP headers** — optional, one `Header: Value` pair per line for
      proxies such as Cloudflare Access
+   - **Entity icons** — optional, one `entity_id = mdi:name` per line
 
 Settings are stored at:
 

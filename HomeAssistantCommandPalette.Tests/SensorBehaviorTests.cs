@@ -20,6 +20,14 @@ public class SensorBehaviorTests
     private static DomainCtx MakeCtx(string state, IReadOnlyDictionary<string, object?>? attrs = null)
         => new(MakeEntity(state, attrs), new RecordingHaClient(), new HaSettings(), OnSuccess: () => { });
 
+    [Fact]
+    public void Primary_copies_value_with_unit()
+    {
+        var ctx = MakeCtx("21.5", new Dictionary<string, object?> { ["unit_of_measurement"] = "°C" });
+        var copy = Assert.IsType<CopyTextCommand>(new SensorBehavior().BuildPrimary(in ctx));
+        Assert.Equal("21.5 °C", copy.Text);
+    }
+
     // -- Detail rows ---------------------------------------------------
 
     [Fact]

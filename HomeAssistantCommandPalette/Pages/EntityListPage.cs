@@ -49,7 +49,6 @@ internal sealed partial class EntityListPage : DynamicListPage
     private readonly bool _openAttributesPage;
     private readonly bool _onlyOnState;
     private readonly bool _isCameraGridPage;
-    private readonly ConcurrentDictionary<string, byte> _pinnedIds = new(StringComparer.Ordinal);
 
     // One ListItem per entity, reused across renders. CmdPal caches its
     // ViewModels keyed on item *reference identity*, so handing back the
@@ -57,7 +56,11 @@ internal sealed partial class EntityListPage : DynamicListPage
     // and we stop minting a fresh set of COM wrappers on every refresh.
     private readonly ConcurrentDictionary<string, CachedItem> _itemCache = new(StringComparer.Ordinal);
 
-    private sealed record CachedItem(HaEntity Source, LazyDetailsListItem Item);
+    // Pinned entities get their own instances: a pinned sensor leads with
+    // its value, while the same row in a list leads with its name.
+    private readonly ConcurrentDictionary<string, CachedItem> _pinnedItems = new(StringComparer.Ordinal);
+
+    private sealed record CachedItem(HaEntity Source, string? ChosenIcon, LazyDetailsListItem Item);
 
     // How many PageSize chunks the host has asked for via LoadMore.
     private int _loadedChunks = 1;
@@ -149,6 +152,7 @@ internal sealed partial class EntityListPage : DynamicListPage
         // _commands array), so we never unsubscribe — the handler dies
         // with the process.
         _client.StateChanged += OnClientStateChanged;
+        _settings.Settings.SettingsChanged += (_, _) => OnClientStateChanged(null);
     }
 
     private void OnClientStateChanged(string? entityId)
@@ -312,7 +316,7 @@ internal sealed partial class EntityListPage : DynamicListPage
             page.RemoveAt(page.Count - 1);
         }
 
-        return page.Select(GetOrUpdateItem).ToArray<IListItem>();
+        return page.Select(e => GetOrUpdateItem(e)).ToArray<IListItem>();
     }
 
     /// <summary>
@@ -370,22 +374,25 @@ internal sealed partial class EntityListPage : DynamicListPage
     /// instance across renders lets CmdPal reuse its ViewModel instead of
     /// re-reading every property over COM.
     /// </summary>
-    private LazyDetailsListItem GetOrUpdateItem(HaEntity entity)
+    private LazyDetailsListItem GetOrUpdateItem(HaEntity entity, bool pinned = false)
     {
-        if (_itemCache.TryGetValue(entity.EntityId, out var cached))
+        var cache = pinned ? _pinnedItems : _itemCache;
+        var chosenIcon = _settings.IconFor(entity.EntityId);
+        if (cache.TryGetValue(entity.EntityId, out var cached))
         {
-            if (!HasRenderableChange(cached.Source, entity))
+            if (!HasRenderableChange(cached.Source, entity)
+                && string.Equals(cached.ChosenIcon, chosenIcon, StringComparison.Ordinal))
             {
                 return cached.Item;
             }
 
-            CopyItemProperties(CreateItem(entity), cached.Item);
-            _itemCache[entity.EntityId] = cached with { Source = entity };
+            CopyItemProperties(CreateItem(entity, pinned), cached.Item);
+            cache[entity.EntityId] = cached with { Source = entity, ChosenIcon = chosenIcon };
             return cached.Item;
         }
 
-        var item = CreateItem(entity);
-        _itemCache[entity.EntityId] = new CachedItem(entity, item);
+        var item = CreateItem(entity, pinned);
+        cache[entity.EntityId] = new CachedItem(entity, chosenIcon, item);
         return item;
     }
 
@@ -410,7 +417,7 @@ internal sealed partial class EntityListPage : DynamicListPage
         var live = new HashSet<string>(candidates.Select(e => e.EntityId), StringComparer.Ordinal);
         foreach (var key in _itemCache.Keys)
         {
-            if (!live.Contains(key) && !_pinnedIds.ContainsKey(key))
+            if (!live.Contains(key))
             {
                 _itemCache.TryRemove(key, out _);
             }
@@ -465,10 +472,7 @@ internal sealed partial class EntityListPage : DynamicListPage
             return null;
         }
 
-        // Shares the page's item cache, so a pinned dock row and the same
-        // row in the list are one object that updates once.
-        _pinnedIds[entityId] = 0;
-        return GetOrUpdateItem(entity);
+        return GetOrUpdateItem(entity, pinned: true);
     }
 
     internal static string EntityCommandId(string entityId) => EntityCommandIdPrefix + entityId;
@@ -539,7 +543,7 @@ internal sealed partial class EntityListPage : DynamicListPage
         try { RaiseItemsChanged(0); } catch { /* page may have been closed */ }
     }
 
-    private LazyDetailsListItem CreateItem(HaEntity entity)
+    private LazyDetailsListItem CreateItem(HaEntity entity, bool pinned)
     {
         var behavior = DomainRegistry.For(entity.Domain, entity.EntityId);
         var ctx = new DomainCtx(entity, _client, _settings, OnServiceCallSucceeded);
@@ -571,10 +575,14 @@ internal sealed partial class EntityListPage : DynamicListPage
         var eagerHero = _isCameraGridPage ? behavior.BuildHeroImage(in ctx) : null;
         var itemIcon = eagerHero ?? _iconResolver.Resolve(entity);
 
+        // The Dock ignores tags and, in compact size, subtitles too, so a
+        // pinned sensor puts its reading in the title.
+        var showValue = pinned && entity.Domain == "sensor";
+
         return new LazyDetailsListItem(primary, () => BuildDetails(behavior, ctx, eagerHero))
         {
-            Title = entity.FriendlyName,
-            Subtitle = BuildSubtitle(entity),
+            Title = showValue ? DomainHelpers.FormatStateWithUnit(entity) : entity.FriendlyName,
+            Subtitle = showValue ? entity.FriendlyName : BuildSubtitle(entity),
             Tags = BuildTags(entity),
             Icon = itemIcon,
             MoreCommands = ctxItems.ToArray(),
@@ -610,7 +618,7 @@ internal sealed partial class EntityListPage : DynamicListPage
 
     private void RefreshPinnedItems(string? changedEntityId)
     {
-        if (_pinnedIds.IsEmpty)
+        if (_pinnedItems.IsEmpty)
         {
             return;
         }
@@ -627,7 +635,7 @@ internal sealed partial class EntityListPage : DynamicListPage
             return;
         }
 
-        foreach (var entityId in _pinnedIds.Keys)
+        foreach (var entityId in _pinnedItems.Keys)
         {
             RefreshPinnedItem(entityId, result.Items);
         }
@@ -635,7 +643,7 @@ internal sealed partial class EntityListPage : DynamicListPage
 
     private void RefreshPinnedItem(string entityId, IReadOnlyCollection<HaEntity> snapshot)
     {
-        if (!_pinnedIds.ContainsKey(entityId) || !_itemCache.ContainsKey(entityId))
+        if (!_pinnedItems.ContainsKey(entityId))
         {
             return;
         }
@@ -648,7 +656,7 @@ internal sealed partial class EntityListPage : DynamicListPage
 
         // Updates the cached instance in place — the dock is watching this
         // very object's PropChanged.
-        GetOrUpdateItem(entity);
+        GetOrUpdateItem(entity, pinned: true);
     }
 
     private static void CopyItemProperties(LazyDetailsListItem source, LazyDetailsListItem target)

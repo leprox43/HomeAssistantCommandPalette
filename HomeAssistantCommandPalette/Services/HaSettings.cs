@@ -82,6 +82,18 @@ public sealed class HaSettings : JsonSettingsManager
         Placeholder = "CF-Access-Client-Id: ...\nCF-Access-Client-Secret: ...",
     };
 
+    private readonly TextSetting _entityIconsSetting = new(
+        "ha-entity-icons",
+        "Entity icons (optional)",
+        "Replace the icon of an entity with any mdi: icon. One 'entity_id = mdi:name' per line, or separated by ';'. Names: pictogrammers.com/library/mdi",
+        string.Empty)
+    {
+        Placeholder = "sensor.outdoor_temperature = mdi:thermometer",
+        Multiline = true,
+    };
+
+    private (string Raw, Dictionary<string, string> Icons)? _parsedIcons;
+
     public HaSettings()
     {
         FilePath = SettingsJsonPath();
@@ -94,6 +106,7 @@ public sealed class HaSettings : JsonSettingsManager
         Settings.Add(_hideUnavailableSetting);
         Settings.Add(_cameraRefreshIntervalSetting);
         Settings.Add(_customHeadersSetting);
+        Settings.Add(_entityIconsSetting);
 
         LoadSettings();
 
@@ -143,6 +156,37 @@ public sealed class HaSettings : JsonSettingsManager
     public IReadOnlyDictionary<string, string> CustomHeaders => ParseCustomHeaders(_customHeadersSetting.Value ?? string.Empty);
 
     public string CustomHeadersFingerprint => string.Join("\n", CustomHeaders.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase).Select(kv => kv.Key + ":" + kv.Value));
+
+    /// <summary>The icon the user chose for an entity, or <c>null</c>.</summary>
+    public string? IconFor(string entityId)
+    {
+        // Asked once per row and render, so only re-parse after an edit.
+        var raw = _entityIconsSetting.Value ?? string.Empty;
+        var parsed = _parsedIcons;
+        if (parsed is null || !string.Equals(parsed.Value.Raw, raw, StringComparison.Ordinal))
+        {
+            parsed = (raw, ParseEntityIcons(raw));
+            _parsedIcons = parsed;
+        }
+        return parsed.Value.Icons.GetValueOrDefault(entityId);
+    }
+
+    internal static Dictionary<string, string> ParseEntityIcons(string raw)
+    {
+        var icons = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in raw.Split(['\r', '\n', ';'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var equals = line.IndexOf('=');
+            if (equals <= 0) continue;
+
+            var entityId = line[..equals].Trim();
+            var icon = line[(equals + 1)..].Trim();
+            if (entityId.Length == 0 || entityId[0] == '#' || icon.Length == 0) continue;
+
+            icons[entityId] = icon.Contains(':') ? icon : "mdi:" + icon;
+        }
+        return icons;
+    }
 
     public bool IsConfigured => !string.IsNullOrWhiteSpace(Url) && !string.IsNullOrWhiteSpace(Token);
 

@@ -15,6 +15,13 @@ public sealed class SensorBehavior : DomainBehavior
 
     public override string Domain => "sensor";
 
+    /// <summary>
+    /// Copies the reading. Kept as an invokable command: the Dock inlines
+    /// every row of a pinned list page, so an attributes page won't do here.
+    /// </summary>
+    public override ICommand BuildPrimary(in DomainCtx ctx)
+        => new CopyTextCommand(DomainHelpers.FormatStateWithUnit(ctx.Entity)) { Name = "Copy value" };
+
     public override void AddDetailRows(in DomainCtx ctx, List<IDetailsElement> rows)
     {
         var entity = ctx.Entity;

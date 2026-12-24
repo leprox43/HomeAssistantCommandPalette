@@ -89,7 +89,8 @@ public partial class HomeAssistantCommandPaletteCommandsProvider : CommandProvid
         // person avatars) closes over the same IHaClient.
         _iconResolver = new CompositeIconResolver(
             new RegistryIconRules(IconRegistrations.Configure),
-            new HaClientAssetFetcher(_apiClient));
+            new HaClientAssetFetcher(_apiClient),
+            _settings.IconFor);
 
         // Sweep camera-snapshot / entity-picture temp files left over from
         // previous sessions — the in-memory cache reset on restart makes

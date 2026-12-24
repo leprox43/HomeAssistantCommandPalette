@@ -93,7 +93,9 @@ internal sealed class RecordingHaClient : IHaClient
 
     public string LastAreaError => string.Empty;
 
-    public event Action<string?> StateChanged { add { } remove { } }
+    public event Action<string?>? StateChanged;
+
+    public void RaiseStateChanged(string? entityId) => StateChanged?.Invoke(entityId);
 
     public bool IsLive => false;
 

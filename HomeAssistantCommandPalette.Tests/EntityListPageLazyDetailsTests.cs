@@ -44,6 +44,30 @@ public sealed class EntityListPageLazyDetailsTests
     }
 
     [Fact]
+    public void pinned_sensor_shows_its_value_and_follows_updates()
+    {
+        var client = new RecordingHaClient();
+        client.Entities.AddRange([NumericSensor, Camera]);
+        var page = AllEntitiesPage(client);
+
+        var item = page.TryCreateItemForCommandId(EntityListPage.EntityCommandId(NumericSensor.EntityId))!;
+        Assert.Equal("21.5 °C", item.Title);
+        Assert.Equal("Living room temperature", item.Subtitle);
+        Assert.Contains(page.GetItems(), i => i.Title == "Living room temperature");
+
+        client.Entities[0] = TestEntities.Make(
+            NumericSensor.EntityId,
+            state: "22",
+            friendlyName: NumericSensor.FriendlyName,
+            attributes: new Dictionary<string, object?> { ["unit_of_measurement"] = "°C" });
+        client.RaiseStateChanged(NumericSensor.EntityId);
+        Assert.Equal("22 °C", item.Title);
+
+        var other = page.TryCreateItemForCommandId(EntityListPage.EntityCommandId(Camera.EntityId))!;
+        Assert.Equal("Front door", other.Title);
+    }
+
+    [Fact]
     public void selecting_a_sensor_row_fetches_its_history_once()
     {
         var client = new RecordingHaClient

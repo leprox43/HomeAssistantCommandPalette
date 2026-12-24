@@ -29,6 +29,8 @@
   <ItemGroup>
     <Content Include="Assets\**\*.png" />
     <Content Include="Assets\**\*.svg" />
+    <Content Include="Assets\Mdi\LICENSE.txt" />
+    <EmbeddedResource Include="Assets\Mdi\mdi.tsv.gz" LogicalName="mdi.tsv.gz" />
   </ItemGroup>
 
   <Target Name="PrepareAssets" BeforeTargets="BeforeBuild">
